@@ -21,6 +21,7 @@ a {
 
 .vditor-reset {
     padding: 0 5% !important;
+    padding-bottom: 60vh !important;
 }
 
 .win32 * {

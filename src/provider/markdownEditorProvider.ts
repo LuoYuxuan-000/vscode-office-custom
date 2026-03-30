@@ -10,6 +10,18 @@ import { Global } from '@/common/global';
 import { platform } from 'os';
 
 /**
+ * 通过文件头字节快速判断图片格式（同步，无需 I/O）
+ */
+function detectImageExt(buf: Buffer): string | null {
+    if (buf[0] === 0x89 && buf[1] === 0x50) return 'png';
+    if (buf[0] === 0xFF && buf[1] === 0xD8) return 'jpg';
+    if (buf[0] === 0x47 && buf[1] === 0x49) return 'gif';
+    if (buf[0] === 0x52 && buf[1] === 0x49 && buf[8] === 0x57 && buf[9] === 0x45) return 'webp';
+    if (buf[0] === 0x42 && buf[1] === 0x4D) return 'bmp';
+    return null;
+}
+
+/**
  * support view and edit office files.
  */
 export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
@@ -97,14 +109,23 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
             }
         }).on("scroll", ({ scrollTop }) => {
             this.state.update(`scrollTop_${document.uri.fsPath}`, scrollTop)
-        }).on("img", async (img) => {
+        }).on("imgPaste", () => {
+            // 后端直接从系统剪贴板读取图片，不经过 webview 消息通道传输
             const { relPath, fullPath } = adjustImgPath(uri)
             const imagePath = isAbsolute(fullPath) ? fullPath : `${resolve(uri.fsPath, "..")}/${relPath}`.replace(/\\/g, "/");
-            writeFileSync(imagePath, Buffer.from(img, 'binary'))
+            const imgDir = dirname(imagePath);
+            if (!existsSync(imgDir)) {
+                const { mkdirSync } = require('fs');
+                mkdirSync(imgDir, { recursive: true });
+            }
+            const { spawnSync } = require('child_process');
+            const scriptPath = `${this.extensionPath}/lib/mac.applescript`;
+            const result = spawnSync('osascript', [scriptPath, imagePath], { timeout: 5000 });
+            const output = result.stdout?.toString().trim();
+            if (!output || output === 'no image') return;
+            // macOS 剪贴板图片始终为 PNG，无需 fileTypeFromFile 检测
             const fileName = parse(relPath).name;
-            const adjustRelPath = await MarkdownService.imgExtGuide(imagePath, relPath);
-            vscode.env.clipboard.writeText(`![${fileName}](${adjustRelPath})`)
-            vscode.commands.executeCommand("editor.action.clipboardPasteAction")
+            handler.emit("insertImg", `![${fileName}](${relPath})`)
         }).on("quickOpen", () => {
             vscode.commands.executeCommand('workbench.action.quickOpen');
         }).on("editInVSCode", (full: boolean) => {
