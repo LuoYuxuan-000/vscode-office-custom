@@ -1,4 +1,4 @@
-import { openLink, hotKeys, imageParser, getToolbar, autoSymbol, onToolbarClick, createContextMenu, scrollEditor } from "./util.js";
+import { openLink, hotKeys, imageParser, getToolbar, autoSymbol, onToolbarClick, createContextMenu, scrollEditor, enableImageResize } from "./util.js";
 
 let state;
 function loadConfigs() {
@@ -82,13 +82,17 @@ handler.on("open", async (md) => {
       })
       openLink()
       onToolbarClick(editor)
+      enableImageResize(editor)
     }
   })
   autoSymbol(handler, editor, config);
   createContextMenu(editor)
   imageParser(config.viewAbsoluteLocal)
   scrollEditor(md.scrollTop)
-  zoomElement('.vditor-content')
+  // 禁止 Ctrl+滚轮缩放，使文字大小始终与 VSCode 一致
+  window.addEventListener('wheel', e => {
+    if (e.ctrlKey || e.metaKey) e.preventDefault();
+  }, { passive: false });
 }).emit("init")
 
 

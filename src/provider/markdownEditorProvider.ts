@@ -1,6 +1,6 @@
 import { adjustImgPath, getWorkspacePath, writeFile } from '@/common/fileUtil';
-import { readFileSync, writeFileSync } from 'fs';
-import { basename, isAbsolute, parse, resolve } from 'path';
+import { existsSync, readFileSync, unlinkSync, writeFileSync, readdirSync, rmdirSync } from 'fs';
+import { basename, dirname, isAbsolute, parse, resolve } from 'path';
 import * as vscode from 'vscode';
 import { Handler } from '../common/handler';
 import { Util } from '../common/util';
@@ -112,6 +112,7 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
             vscode.commands.executeCommand('vscode.openWith', uri, "default", side);
         }).on("save", (newContent) => {
             if (lastManualSaveTime && Date.now() - lastManualSaveTime < 800) return;
+            this.cleanupOrphanedImages(content, newContent, uri);
             content = newContent
             this.updateTextDocument(document, newContent)
             this.updateCount(content)
@@ -168,6 +169,49 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
         const edit = new vscode.WorkspaceEdit();
         edit.replace(document.uri, new vscode.Range(0, 0, document.lineCount, 0), content);
         return vscode.workspace.applyEdit(edit);
+    }
+
+    /**
+     * 从 markdown 内容中提取所有图片路径
+     */
+    private extractImagePaths(content: string): string[] {
+        const paths: string[] = [];
+        // ![alt](path)
+        const mdRegex = /!\[[^\]]*\]\(([^)\s]+)\)/g;
+        // <img src="path">
+        const htmlRegex = /<img\s[^>]*?src=["']([^"']+)["'][^>]*>/gi;
+        let m;
+        while ((m = mdRegex.exec(content)) !== null) paths.push(m[1]);
+        while ((m = htmlRegex.exec(content)) !== null) paths.push(m[1]);
+        return paths;
+    }
+
+    /**
+     * 对比新旧内容，删除被移除的本地图片文件
+     */
+    private cleanupOrphanedImages(oldContent: string, newContent: string, docUri: vscode.Uri) {
+        const oldPaths = this.extractImagePaths(oldContent);
+        const newSet = new Set(this.extractImagePaths(newContent));
+        const docDir = resolve(docUri.fsPath, '..');
+
+        for (const imgPath of oldPaths) {
+            if (newSet.has(imgPath)) continue;
+            // 跳过远程图片
+            if (imgPath.startsWith('http://') || imgPath.startsWith('https://')) continue;
+            const absPath = isAbsolute(imgPath) ? imgPath : resolve(docDir, imgPath);
+            // 安全检查：只删除 markdown 文件所在目录树下的图片
+            if (!absPath.startsWith(docDir)) continue;
+            if (existsSync(absPath)) {
+                try {
+                    unlinkSync(absPath);
+                    // 如果图片所在目录为空，一并删除
+                    const dir = dirname(absPath);
+                    if (dir !== docDir && existsSync(dir) && readdirSync(dir).length === 0) {
+                        rmdirSync(dir);
+                    }
+                } catch (e) { /* ignore */ }
+            }
+        }
     }
 
 }
