@@ -273,6 +273,126 @@ export const imageParser = (viewAbsoluteLocal) => {
 }
 
 /**
+ * 当鼠标悬停在两个块级元素（图片、表格等）之间时，显示"点击添加一行"按钮
+ */
+export function enableInsertLineBetweenBlocks() {
+    const editorArea = document.querySelector('.vditor-wysiwyg .vditor-reset');
+    if (!editorArea) return;
+
+    // 创建提示按钮
+    const btn = document.createElement('div');
+    btn.style.cssText = 'position:fixed;z-index:997;display:none;height:24px;line-height:24px;padding:0 12px;background:#007acc;color:#fff;font-size:12px;border-radius:12px;cursor:pointer;pointer-events:auto;user-select:none;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.2);';
+    btn.textContent = '+ 点击添加一行';
+    document.body.appendChild(btn);
+
+    // 分隔线（水平虚线提示插入位置）
+    const line = document.createElement('div');
+    line.style.cssText = 'position:fixed;z-index:996;display:none;height:0;border-top:2px dashed #007acc;pointer-events:none;';
+    document.body.appendChild(line);
+
+    let targetGap = null; // { before: Element, after: Element }
+
+    function isBlockElement(el) {
+        if (!el || el.nodeType !== 1) return false;
+        const tag = el.tagName;
+        // 图片段落、表格、hr、代码块等块级元素
+        if (tag === 'HR' || tag === 'TABLE' || tag === 'PRE') return true;
+        if (tag === 'P' && el.querySelector('img')) return true;
+        if (tag === 'DIV' && el.querySelector('img')) return true;
+        return false;
+    }
+
+    editorArea.addEventListener('mousemove', e => {
+        // 找到鼠标下方最近的块级子元素
+        const children = editorArea.children;
+        let before = null, after = null;
+
+        for (let i = 0; i < children.length - 1; i++) {
+            const curr = children[i];
+            const next = children[i + 1];
+            const currRect = curr.getBoundingClientRect();
+            const nextRect = next.getBoundingClientRect();
+
+            // 鼠标在两个元素之间的间隙中（上一个底部到下一个顶部）
+            const gapTop = currRect.bottom;
+            const gapBottom = nextRect.top;
+            const gapHeight = gapBottom - gapTop;
+
+            // 扩大检测范围：间隙本身 + 上下各 8px
+            if (e.clientY >= gapTop - 8 && e.clientY <= gapBottom + 8) {
+                // 至少一侧是块级元素（图片、表格等）
+                if (isBlockElement(curr) || isBlockElement(next)) {
+                    before = curr;
+                    after = next;
+                    break;
+                }
+            }
+        }
+
+        if (before && after) {
+            targetGap = { before, after };
+            const bRect = before.getBoundingClientRect();
+            const aRect = after.getBoundingClientRect();
+            const midY = (bRect.bottom + aRect.top) / 2;
+            const left = Math.max(bRect.left, aRect.left);
+            const right = Math.min(bRect.right, aRect.right);
+            const centerX = (left + right) / 2;
+
+            // 显示虚线
+            line.style.display = 'block';
+            line.style.top = midY + 'px';
+            line.style.left = left + 'px';
+            line.style.width = (right - left) + 'px';
+
+            // 显示按钮（居中在虚线上）
+            btn.style.display = 'block';
+            btn.style.top = (midY - 12) + 'px';
+            btn.style.left = (centerX - btn.offsetWidth / 2) + 'px';
+        } else {
+            targetGap = null;
+            btn.style.display = 'none';
+            line.style.display = 'none';
+        }
+    });
+
+    // 鼠标离开编辑区时隐藏
+    editorArea.addEventListener('mouseleave', () => {
+        targetGap = null;
+        btn.style.display = 'none';
+        line.style.display = 'none';
+    });
+
+    // 点击按钮：在两个元素之间插入空行
+    btn.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!targetGap) return;
+
+        const newP = document.createElement('p');
+        newP.setAttribute('data-block', '0');
+        newP.innerHTML = '<br>';
+        targetGap.before.after(newP);
+
+        // 把光标放到新行
+        const range = document.createRange();
+        range.setStart(newP, 0);
+        range.collapse(true);
+        const sel = document.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        newP.focus();
+
+        // 触发内容变更保存
+        editorArea.dispatchEvent(new Event('input', { bubbles: true }));
+
+        // 隐藏按钮
+        btn.style.display = 'none';
+        line.style.display = 'none';
+        targetGap = null;
+    });
+}
+
+/**
  * 图片拖拽缩放功能
  * - position: fixed 保证控制框始终跟随图片
  * - 缩放结束后将 ![alt](src) 替换为 <img src width> 写入 markdown，持久化尺寸
@@ -505,6 +625,12 @@ export const autoSymbol = (handler, editor, config) => {
             if (e.altKey && isMac) {
                 e.preventDefault()
             }
+            // 禁用 Cmd/Ctrl+Z 撤销，防止误触
+            if (e.code === 'KeyZ' && !e.shiftKey) {
+                e.preventDefault();
+                e.stopPropagation();
+                return;
+            }
             // Cmd/Ctrl+M → 选中文本转为行内公式 $...$
             if (e.code === 'KeyM') {
                 const selected = document.getSelection()?.toString();
@@ -590,4 +716,75 @@ export const autoSymbol = (handler, editor, config) => {
             needFocus = false;
         }
     }
+}
+
+/**
+ * 滚动/点击时高亮大纲中对应的标题项
+ */
+export function enableOutlineHighlight() {
+    // 延迟启动，等 Vditor 完全渲染完毕
+    setTimeout(_initOutlineHighlight, 1000);
+}
+
+function _initOutlineHighlight() {
+    const editorArea = document.querySelector('.vditor-wysiwyg .vditor-reset');
+    if (!editorArea) return;
+
+    let ticking = false;
+
+    function highlightCurrent() {
+        const outlineItems = document.querySelectorAll('.vditor-outline__content li > span[data-target-id]');
+        if (!outlineItems.length) return;
+
+        const scrollTop = editorArea.scrollTop;
+        let activeItem = null;
+
+        // 遍历每个大纲项，通过 data-target-id 找到对应标题元素，
+        // 取最后一个 offsetTop <= scrollTop + 容差 的标题
+        for (const item of outlineItems) {
+            const targetId = item.getAttribute('data-target-id');
+            const heading = document.getElementById(targetId);
+            if (!heading) continue;
+            if (heading.offsetTop <= scrollTop + 30) {
+                activeItem = item;
+            }
+        }
+        // 如果都在下方（scrollTop 在最顶部），高亮第一个
+        if (!activeItem && outlineItems.length) activeItem = outlineItems[0];
+
+        outlineItems.forEach(item => {
+            if (item === activeItem) {
+                item.classList.add('outline-item--active');
+                // 确保高亮项在大纲面板中可见
+                const panel = item.closest('.vditor-outline');
+                if (panel) {
+                    const itemRect = item.getBoundingClientRect();
+                    const panelRect = panel.getBoundingClientRect();
+                    if (itemRect.top < panelRect.top || itemRect.bottom > panelRect.bottom) {
+                        item.scrollIntoView({ block: 'nearest' });
+                    }
+                }
+            } else {
+                item.classList.remove('outline-item--active');
+            }
+        });
+    }
+
+    editorArea.addEventListener('scroll', () => {
+        if (!ticking) {
+            requestAnimationFrame(() => {
+                highlightCurrent();
+                ticking = false;
+            });
+            ticking = true;
+        }
+    });
+
+    // 点击编辑区也更新（光标移动到其他位置）
+    editorArea.addEventListener('click', () => setTimeout(highlightCurrent, 50));
+    // 初始执行
+    highlightCurrent();
+    // 内容变化后更新
+    const observer = new MutationObserver(() => setTimeout(highlightCurrent, 300));
+    observer.observe(editorArea, { childList: true, subtree: true });
 }

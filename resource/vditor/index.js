@@ -1,4 +1,4 @@
-import { openLink, hotKeys, imageParser, getToolbar, autoSymbol, onToolbarClick, createContextMenu, scrollEditor, enableImageResize } from "./util.js";
+import { openLink, hotKeys, imageParser, getToolbar, autoSymbol, onToolbarClick, createContextMenu, scrollEditor, enableImageResize, enableOutlineHighlight, enableInsertLineBetweenBlocks } from "./util.js";
 
 let state;
 function loadConfigs() {
@@ -89,6 +89,8 @@ handler.on("open", async (md) => {
   createContextMenu(editor)
   imageParser(config.viewAbsoluteLocal)
   scrollEditor(md.scrollTop)
+  enableOutlineHighlight()
+  enableInsertLineBetweenBlocks()
   // 禁止 Ctrl+滚轮缩放，使文字大小始终与 VSCode 一致
   window.addEventListener('wheel', e => {
     if (e.ctrlKey || e.metaKey) e.preventDefault();

@@ -36,3 +36,15 @@ a {
 html {
     scrollbar-color: unset;
 }
+
+/* 大纲所有项统一左边框占位，避免高亮时文字错位 */
+.vditor-outline li > span {
+    border-left: 3px solid transparent;
+}
+
+/* 大纲当前项高亮 */
+.vditor-outline li > span.outline-item--active {
+    color: #007acc !important;
+    background: rgba(0, 122, 204, 0.1) !important;
+    border-left-color: #007acc;
+}
