@@ -1,6 +1,6 @@
 import { adjustImgPath, getWorkspacePath, writeFile } from '@/common/fileUtil';
-import { existsSync, readFileSync, unlinkSync, writeFileSync, readdirSync, rmdirSync } from 'fs';
-import { basename, dirname, isAbsolute, parse, resolve } from 'path';
+import { readFileSync, writeFileSync } from 'fs';
+import { basename, isAbsolute, parse, resolve } from 'path';
 import * as vscode from 'vscode';
 import { Handler } from '../common/handler';
 import { Util } from '../common/util';
@@ -8,18 +8,6 @@ import { Holder } from '../service/markdown/holder';
 import { MarkdownService } from '../service/markdownService';
 import { Global } from '@/common/global';
 import { platform } from 'os';
-
-/**
- * 通过文件头字节快速判断图片格式（同步，无需 I/O）
- */
-function detectImageExt(buf: Buffer): string | null {
-    if (buf[0] === 0x89 && buf[1] === 0x50) return 'png';
-    if (buf[0] === 0xFF && buf[1] === 0xD8) return 'jpg';
-    if (buf[0] === 0x47 && buf[1] === 0x49) return 'gif';
-    if (buf[0] === 0x52 && buf[1] === 0x49 && buf[8] === 0x57 && buf[9] === 0x45) return 'webp';
-    if (buf[0] === 0x42 && buf[1] === 0x4D) return 'bmp';
-    return null;
-}
 
 /**
  * support view and edit office files.
@@ -109,23 +97,14 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
             }
         }).on("scroll", ({ scrollTop }) => {
             this.state.update(`scrollTop_${document.uri.fsPath}`, scrollTop)
-        }).on("imgPaste", () => {
-            // 后端直接从系统剪贴板读取图片，不经过 webview 消息通道传输
+        }).on("img", async (img) => {
             const { relPath, fullPath } = adjustImgPath(uri)
             const imagePath = isAbsolute(fullPath) ? fullPath : `${resolve(uri.fsPath, "..")}/${relPath}`.replace(/\\/g, "/");
-            const imgDir = dirname(imagePath);
-            if (!existsSync(imgDir)) {
-                const { mkdirSync } = require('fs');
-                mkdirSync(imgDir, { recursive: true });
-            }
-            const { spawnSync } = require('child_process');
-            const scriptPath = `${this.extensionPath}/lib/mac.applescript`;
-            const result = spawnSync('osascript', [scriptPath, imagePath], { timeout: 5000 });
-            const output = result.stdout?.toString().trim();
-            if (!output || output === 'no image') return;
-            // macOS 剪贴板图片始终为 PNG，无需 fileTypeFromFile 检测
+            writeFileSync(imagePath, Buffer.from(img, 'binary'))
             const fileName = parse(relPath).name;
-            handler.emit("insertImg", `![${fileName}](${relPath})`)
+            const adjustRelPath = await MarkdownService.imgExtGuide(imagePath, relPath);
+            vscode.env.clipboard.writeText(`![${fileName}](${adjustRelPath})`)
+            vscode.commands.executeCommand("editor.action.clipboardPasteAction")
         }).on("quickOpen", () => {
             vscode.commands.executeCommand('workbench.action.quickOpen');
         }).on("editInVSCode", (full: boolean) => {
@@ -133,7 +112,6 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
             vscode.commands.executeCommand('vscode.openWith', uri, "default", side);
         }).on("save", (newContent) => {
             if (lastManualSaveTime && Date.now() - lastManualSaveTime < 800) return;
-            this.cleanupOrphanedImages(content, newContent, uri);
             content = newContent
             this.updateTextDocument(document, newContent)
             this.updateCount(content)
@@ -190,49 +168,6 @@ export class MarkdownEditorProvider implements vscode.CustomTextEditorProvider {
         const edit = new vscode.WorkspaceEdit();
         edit.replace(document.uri, new vscode.Range(0, 0, document.lineCount, 0), content);
         return vscode.workspace.applyEdit(edit);
-    }
-
-    /**
-     * 从 markdown 内容中提取所有图片路径
-     */
-    private extractImagePaths(content: string): string[] {
-        const paths: string[] = [];
-        // ![alt](path)
-        const mdRegex = /!\[[^\]]*\]\(([^)\s]+)\)/g;
-        // <img src="path">
-        const htmlRegex = /<img\s[^>]*?src=["']([^"']+)["'][^>]*>/gi;
-        let m;
-        while ((m = mdRegex.exec(content)) !== null) paths.push(m[1]);
-        while ((m = htmlRegex.exec(content)) !== null) paths.push(m[1]);
-        return paths;
-    }
-
-    /**
-     * 对比新旧内容，删除被移除的本地图片文件
-     */
-    private cleanupOrphanedImages(oldContent: string, newContent: string, docUri: vscode.Uri) {
-        const oldPaths = this.extractImagePaths(oldContent);
-        const newSet = new Set(this.extractImagePaths(newContent));
-        const docDir = resolve(docUri.fsPath, '..');
-
-        for (const imgPath of oldPaths) {
-            if (newSet.has(imgPath)) continue;
-            // 跳过远程图片
-            if (imgPath.startsWith('http://') || imgPath.startsWith('https://')) continue;
-            const absPath = isAbsolute(imgPath) ? imgPath : resolve(docDir, imgPath);
-            // 安全检查：只删除 markdown 文件所在目录树下的图片
-            if (!absPath.startsWith(docDir)) continue;
-            if (existsSync(absPath)) {
-                try {
-                    unlinkSync(absPath);
-                    // 如果图片所在目录为空，一并删除
-                    const dir = dirname(absPath);
-                    if (dir !== docDir && existsSync(dir) && readdirSync(dir).length === 0) {
-                        rmdirSync(dir);
-                    }
-                } catch (e) { /* ignore */ }
-            }
-        }
     }
 
 }

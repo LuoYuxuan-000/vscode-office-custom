@@ -65,9 +65,12 @@ handler.on("open", async (md) => {
     upload: {
       url: '/image',
       accept: 'image/*',
-      handler() {
-        // 不传图片数据，后端直接从系统剪贴板读取，避免 webview 消息通道传输大文件
-        handler.emit("imgPaste");
+      handler(files) {
+        let reader = new FileReader();
+        reader.readAsBinaryString(files[0]);
+        reader.onloadend = () => {
+          handler.emit("img", reader.result)
+        };
       }
     },
     hint: {
@@ -76,9 +79,6 @@ handler.on("open", async (md) => {
     }, after() {
       handler.on("update", content => {
         editor.setValue(content);
-      })
-      handler.on("insertImg", mdText => {
-        editor.insertValue(mdText);
       })
       openLink()
       onToolbarClick(editor)
